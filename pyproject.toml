@@ -1,0 +1,20 @@
+[project]
+name = "karmesh-workspace"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["karmesh-cli"]
+
+[tool.uv]
+cache-dir = ".uv-cache"
+
+[tool.uv.workspace]
+members = ["apps/cli", "apps/server", "packages/contracts"]
+
+[tool.uv.sources]
+karmesh-cli = { workspace = true }
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.11"]
+
+[tool.ruff.lint]
+extend-select = ["I", "B", "UP"]
