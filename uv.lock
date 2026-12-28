@@ -11,7 +11,6 @@ resolution-markers = [
 members = [
     "karmesh-cli",
     "karmesh-contracts",
-    "karmesh-server",
     "karmesh-workspace",
 ]
 
@@ -232,17 +231,6 @@ requires-dist = [
 name = "karmesh-contracts"
 version = "0.1.0"
 source = { editable = "packages/contracts" }
-
-[[package]]
-name = "karmesh-server"
-version = "0.1.0"
-source = { editable = "apps/server" }
-dependencies = [
-    { name = "karmesh-contracts" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "karmesh-contracts", editable = "packages/contracts" }]
 
 [[package]]
 name = "karmesh-workspace"

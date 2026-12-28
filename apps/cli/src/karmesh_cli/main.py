@@ -1,6 +1,7 @@
 import sys
 from importlib.metadata import version
 from typing import Annotated
+from uuid import uuid4
 
 import typer
 from platformdirs import user_config_dir, user_data_dir
@@ -8,8 +9,13 @@ from rich.console import Console
 from rich.panel import Panel
 
 from karmesh_cli.demo import DemoGateway
+from karmesh_cli.notes import record
+from karmesh_cli.tools import tools
 
 app = typer.Typer(add_completion=False, invoke_without_command=True)
+
+
+app.add_typer(tools, name="tools")
 console = Console()
 
 
@@ -22,7 +28,10 @@ def account_summary(gateway: DemoGateway) -> str:
     )
 
 
-def run_demo(message: str | None = None) -> None:
+def run_demo(message: str | None = None, save: bool = False) -> None:
+    session = uuid4().hex[:12]
+    if save:
+        console.print("Saving demo history locally as plaintext.")
     gateway = DemoGateway()
     console.print(
         Panel(
@@ -56,6 +65,8 @@ def run_demo(message: str | None = None) -> None:
             except ValueError as exc:
                 console.print(str(exc), style="yellow")
                 raise typer.Exit(1) from exc
+            if save:
+                record("chat", prompt + "\n" + reply, session)
             console.print(reply, style="green")
             console.print(
                 f"Simulated cost: ${cost:.4f}  |  "
@@ -82,12 +93,15 @@ def main(
 def chat(
     demo: Annotated[bool, typer.Option("--demo", help="Run offline.")] = False,
     message: Annotated[str | None, typer.Argument()] = None,
+    save: Annotated[
+        bool, typer.Option("--save", help="Save turns locally in plaintext.")
+    ] = False,
 ) -> None:
     """Start a conversation or send one demo message."""
     if not demo:
         console.print("Live chat is not connected yet. Use karmesh chat --demo.")
         raise typer.Exit(2)
-    run_demo(message)
+    run_demo(message, save)
 
 
 def vault_status() -> str:

@@ -8,7 +8,8 @@ dependencies = ["karmesh-cli"]
 cache-dir = ".uv-cache"
 
 [tool.uv.workspace]
-members = ["apps/cli", "apps/server", "packages/contracts"]
+members = ["apps/cli", "packages/contracts"]
+exclude = ["backend"]
 
 [tool.uv.sources]
 karmesh-cli = { workspace = true }
@@ -18,3 +19,6 @@ dev = ["pytest>=8", "ruff>=0.11"]
 
 [tool.ruff.lint]
 extend-select = ["I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
