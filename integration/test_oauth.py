@@ -1,0 +1,229 @@
+"""End-to-end OAuth over loopback, with a disposable DB and an in-memory keyring."""
+
+import os
+import re
+import secrets
+import socket
+import sqlite3
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+from html.parser import HTMLParser
+from pathlib import Path
+from unittest.mock import Mock
+from urllib.parse import parse_qs, urlsplit
+
+import httpx2 as httpx
+import pytest
+from karmesh_cli import auth
+from karmesh_cli.main import app
+from typer.testing import CliRunner
+
+
+class Hidden(HTMLParser):
+    def __init__(self, response):
+        super().__init__()
+        self.fields = {}
+        self.feed(response.text)
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag == "input" and values.get("type") == "hidden":
+            self.fields[values["name"]] = values.get("value", "")
+
+
+@pytest.fixture
+def browser(tmp_path, monkeypatch):
+    backend = Path(__file__).resolve().parents[1] / "backend"
+    python = (
+        backend / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    )
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+    monkeypatch.setenv("KARMESH_URL", base)
+    monkeypatch.setattr(auth, "user_data_path", lambda *a, **kw: tmp_path)
+    env = dict(
+        os.environ,
+        KARMESH_PORT=str(port),
+        KARMESH_LOCAL_DB=str(tmp_path / "db.sqlite3"),
+        KARMESH_POSTGRES="0",
+    )
+    server = subprocess.Popen([str(python), "-m", "app.service"], cwd=backend, env=env)
+    try:
+        with httpx.Client(base_url=base, trust_env=False, timeout=10) as client:
+            for _ in range(150):
+                assert server.poll() is None
+                try:
+                    if client.get("/health").is_success:
+                        break
+                except httpx.ConnectError:
+                    pass
+                time.sleep(0.1)
+            else:
+                pytest.fail("Test server failed to start")
+            yield client
+    finally:
+        server.terminate()
+        server.wait(timeout=10)
+
+
+def test_flow(browser, monkeypatch):
+    b = browser
+    email = "cli-test@example.invalid"
+    password = secrets.token_urlsafe(27)
+    assert b.get("/v1/me").status_code in (401, 403)
+    assert b.get("/o/authorize/").status_code == 400
+    assert b.post("/register/", data={}).status_code == 403
+    r = b.post(
+        "/register/",
+        data=Hidden(b.get("/register/")).fields
+        | {"username": email, "password1": password, "password2": password},
+    )
+    assert r.status_code == 302
+    home = b.get("/")
+    assert email in home.text
+
+    def select(model):
+        data = Hidden(b.get("/")).fields
+        data.update(model=model, version="1")
+        assert b.post("/select", data=data).status_code == 302
+
+    select("demo-small")
+    assert b.post("/logout", data=Hidden(b.get("/")).fields).status_code == 302
+    assert b.get("/").status_code == 302
+    vault = Mock()
+    vault.get_password.return_value = None
+    vault.set_password.side_effect = lambda *args: setattr(
+        vault.get_password, "return_value", args[-1]
+    )
+    monkeypatch.setattr(auth, "secure_backend", lambda: vault)
+    runner = CliRunner()
+
+    def approve(url):
+        params = parse_qs(urlsplit(url).query)
+        assert params["code_challenge_method"] == ["S256"]
+        assert "code_verifier" not in params
+        consent = b.get(url, follow_redirects=True)
+        if consent.url.path == "/login/":
+            consent = b.post(
+                consent.url,
+                data=Hidden(consent).fields | {"username": email, "password": password},
+                follow_redirects=True,
+            )
+        assert consent.status_code == 200
+        assert "اجازهٔ اتصال" in consent.text
+        redirect = b.post(
+            consent.url, data=Hidden(consent).fields | {"allow": "Authorize"}
+        )
+        assert redirect.status_code == 302
+        location = redirect.headers["location"]
+        assert location.startswith(params["redirect_uri"][0] + "?")
+        assert (
+            b.get(params["redirect_uri"][0] + "?state=wrong&code=bad").status_code
+            == 400
+        )
+        assert b.get(location).status_code == 200
+
+    with ThreadPoolExecutor(1) as pool:
+
+        def open_browser(url):
+            pending.append(pool.submit(approve, url))
+            return True
+
+        pending = []
+        monkeypatch.setattr(auth.webbrowser, "open", open_browser)
+        original = auth.authorization_code
+        monkeypatch.setattr(
+            auth, "authorization_code", lambda *args: original(*args, timeout=10)
+        )
+        for index in range(2):
+            result = runner.invoke(app, ["login"], catch_exceptions=False)
+            pending[-1].result()
+            assert result.exit_code == 0, result.output
+            assert email in result.output
+            if index == 0:
+                assert "demo-small" in result.output
+                select("demo-text")
+                old = vault.get_password.return_value
+                info = runner.invoke(app, ["whoami"], catch_exceptions=False)
+                assert "demo-text" in info.output, info.output
+                assert old != vault.get_password.return_value
+                page = b.get("/")
+                device = re.search(r'action="(/disconnect/[^"]+/)"', page.text)[1]
+                assert b.post(device, data=Hidden(page).fields).status_code == 302
+                assert runner.invoke(app, ["whoami"]).exit_code != 0
+            else:
+                assert (
+                    runner.invoke(app, ["logout"], catch_exceptions=False).exit_code
+                    == 0
+                )
+                vault.delete_password.assert_called_once()
+                assert runner.invoke(app, ["whoami"]).exit_code != 0
+
+
+def test_pkce_and_consent(browser, tmp_path):
+    b = browser
+    password = secrets.token_urlsafe(27)
+    assert (
+        b.post(
+            "/register/",
+            data=Hidden(b.get("/register/")).fields
+            | {
+                "username": "proof@example.invalid",
+                "password1": password,
+                "password2": password,
+            },
+        ).status_code
+        == 302
+    )
+    callback = "http://127.0.0.1:53191/callback"
+    verifier = secrets.token_urlsafe(64)
+    with auth.oauth() as client:
+        client.redirect_uri = callback
+        url, state = client.create_authorization_url(
+            auth.origin() + "/o/authorize/", code_verifier=verifier
+        )
+        assert b.get(url.replace("S256", "plain")).status_code == 400
+
+        def approve(allow):
+            form = Hidden(b.get(url)).fields
+            if allow:
+                form["allow"] = "Authorize"
+            response = b.post(url, data=form)
+            assert response.status_code == 302
+            result = parse_qs(urlsplit(response.headers["location"]).query)
+            assert result["state"] == [state]
+            return result
+
+        denial = approve(False)
+        assert denial["error"] == ["access_denied"]
+        assert "code" not in denial
+
+        def exchange(code, proof):
+            return b.post(
+                "/o/token/",
+                data={
+                    "grant_type": "authorization_code",
+                    "client_id": auth.CLIENT,
+                    "code": code,
+                    "code_verifier": proof,
+                    "redirect_uri": callback,
+                },
+            )
+
+        wrong = exchange(approve(True)["code"][0], secrets.token_urlsafe(64))
+        assert wrong.status_code == 400
+        code = approve(True)["code"][0]
+        token = exchange(code, verifier)
+        assert token.status_code == 200
+        assert token.json()["expires_in"] == 300
+        headers = {"Authorization": "Bearer " + token.json()["access_token"]}
+        assert b.get("/v1/me", headers=headers).status_code == 200
+        with sqlite3.connect(tmp_path / "db.sqlite3") as db:
+            db.execute(
+                "UPDATE oauth2_provider_accesstoken SET expires=datetime('2000-01-01')"
+            )
+        assert b.get("/v1/me", headers=headers).status_code in (401, 403)
+        assert exchange(code, verifier).status_code == 400

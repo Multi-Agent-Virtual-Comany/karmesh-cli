@@ -1,4 +1,5 @@
 """Offline simulation. Real balances and charges belong to the server."""
+
 from dataclasses import replace
 from decimal import Decimal
 

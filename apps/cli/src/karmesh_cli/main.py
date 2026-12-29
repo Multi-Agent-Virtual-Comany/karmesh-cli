@@ -8,6 +8,7 @@ from platformdirs import user_config_dir, user_data_dir
 from rich.console import Console
 from rich.panel import Panel
 
+from karmesh_cli import auth
 from karmesh_cli.demo import DemoGateway
 from karmesh_cli.notes import record
 from karmesh_cli.tools import tools
@@ -16,6 +17,9 @@ app = typer.Typer(add_completion=False, invoke_without_command=True)
 
 
 app.add_typer(tools, name="tools")
+app.command()(auth.login)
+app.command()(auth.whoami)
+app.command()(auth.logout)
 console = Console()
 
 
