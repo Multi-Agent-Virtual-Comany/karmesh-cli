@@ -1,6 +1,5 @@
 """End-to-end OAuth over loopback, with a disposable DB and an in-memory keyring."""
 
-import json
 import os
 import re
 import secrets
@@ -9,14 +8,10 @@ import sqlite3
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
-from decimal import Decimal
 from html.parser import HTMLParser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Event, Thread
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
-from uuid import uuid4
 
 import httpx2 as httpx
 import pytest

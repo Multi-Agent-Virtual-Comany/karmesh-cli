@@ -129,7 +129,7 @@ def authorization_code(client, base, verifier, timeout=180):
 def oauth():
     return OAuth2Client(
         CLIENT,
-        scope="account:read chat:write",
+        scope="account:read",
         token_endpoint_auth_method="none",
         code_challenge_method="S256",
         timeout=12,
@@ -216,6 +216,7 @@ def login():
         typer.echo("Connected. Run karmesh whoami to check your account.")
 
 
+<<<<<<< HEAD
 def refresh(client, base):
     with credentials(base) as (vault, old):
         if not old:
@@ -226,12 +227,24 @@ def refresh(client, base):
         return token
 
 
+=======
+>>>>>>> 64388a8cb38cbfbc019dff79d8ccfe6fc205d18f
 def whoami():
     """Read the selected model and wallet from the panel."""
     with errors(), oauth() as client:
         base = origin()
+<<<<<<< HEAD
         refresh(client, base)
         report(client, base)
+=======
+        with credentials(base) as (vault, old):
+            if not old:
+                typer.echo("Not connected. Run karmesh login.")
+                raise typer.Exit(1)
+            token = client.refresh_token(base + "/o/token/", refresh_token=old)
+            vault.set_password(CLIENT, base, token["refresh_token"])
+            report(client, base)
+>>>>>>> 64388a8cb38cbfbc019dff79d8ccfe6fc205d18f
 
 
 def logout():
@@ -243,3 +256,7 @@ def logout():
                 revoke(base, old)
                 vault.delete_password(CLIENT, base)
         typer.echo("Disconnected.")
+<<<<<<< HEAD
+=======
+
+>>>>>>> 64388a8cb38cbfbc019dff79d8ccfe6fc205d18f
