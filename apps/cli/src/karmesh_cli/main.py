@@ -8,6 +8,7 @@ from platformdirs import user_config_dir, user_data_dir
 from rich.console import Console
 from rich.panel import Panel
 
+from karmesh_cli import auth
 from karmesh_cli.demo import DemoGateway
 from karmesh_cli.notes import record
 from karmesh_cli.tools import tools
@@ -16,6 +17,9 @@ app = typer.Typer(add_completion=False, invoke_without_command=True)
 
 
 app.add_typer(tools, name="tools")
+app.command()(auth.login)
+app.command()(auth.whoami)
+app.command()(auth.logout)
 console = Console()
 
 
@@ -96,12 +100,17 @@ def chat(
     save: Annotated[
         bool, typer.Option("--save", help="Save turns locally in plaintext.")
     ] = False,
+    max_output: Annotated[
+        int | None, typer.Option(min=1, help="Live output token cap.")
+    ] = None,
 ) -> None:
-    """Start a conversation or send one demo message."""
-    if not demo:
-        console.print("Live chat is not connected yet. Use karmesh chat --demo.")
-        raise typer.Exit(2)
-    run_demo(message, save)
+    """Chat with the selected model or run the offline demo."""
+    if demo:
+        run_demo(message, save)
+    else:
+        from karmesh_cli.live import run
+
+        run(message, save, max_output)
 
 
 def vault_status() -> str:

@@ -1,4 +1,5 @@
 """Manual project tools. No model or remote execution entry point."""
+
 import difflib
 import os
 import subprocess

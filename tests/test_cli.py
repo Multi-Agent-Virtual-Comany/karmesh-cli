@@ -47,8 +47,18 @@ def test_wallet_limit():
     assert DemoGateway().account.available_usd == 1
 
 
-def test_no_live_mode():
-    assert runner.invoke(app, ["chat"]).exit_code == 2
+def test_live_requires_login(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    from karmesh_cli import auth
+
+    vault = Mock()
+    vault.get_password.return_value = None
+    monkeypatch.setattr(auth, "secure_backend", lambda: vault)
+    monkeypatch.setattr(auth, "user_data_path", lambda *a, **kw: tmp_path)
+    result = runner.invoke(app, ["chat"])
+    assert result.exit_code == 1
+    assert "karmesh login" in result.output
 
 
 def test_doctor(monkeypatch):
