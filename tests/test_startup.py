@@ -47,7 +47,7 @@ def test_walkthrough(monkeypatch):
     assert "No available credit" in result.output
     assert "Agent ready" in result.output
     login.assert_called_once()
-    panel.assert_called_once()
+    panel.assert_not_called()
     task.assert_called_once()
     assert task.call_args.args[0] == "hello"
     assert task.call_args.args[-3:] == (2, Decimal("0.03"), 512)
@@ -69,3 +69,20 @@ def test_retry_no_replay(monkeypatch):
     assert "Nothing will be resent" in result.output
     task.assert_called_once()
     login.assert_not_called()
+
+
+def test_panel_only_on_request(monkeypatch):
+    browser = Mock()
+    monkeypatch.setattr(startup.webbrowser, "open", browser)
+    monkeypatch.setattr(startup.auth, "current_account", lambda: READY)
+    runner = CliRunner()
+    for _ in range(2):
+        result = runner.invoke(app, [], input="/exit\n", catch_exceptions=False)
+        assert "Agent ready" in result.output
+    browser.assert_not_called()
+    monkeypatch.setattr(
+        startup.auth, "current_account", lambda: READY | {"model": None}
+    )
+    result = runner.invoke(app, [], input="2\n5\n", catch_exceptions=False)
+    assert result.exit_code == 0
+    browser.assert_called_once_with(startup.auth.origin() + "/")

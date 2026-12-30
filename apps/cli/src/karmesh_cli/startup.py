@@ -46,7 +46,6 @@ def setup(base):
             live.fail("Could not verify access. Check the browser grant.")
     typer.echo(f"  Signed in as {account['email']}")
     ui.console.print("  2 / 3   Model and wallet", style="bold cyan")
-    opened = False
     while True:
         model = account["model"]
         if (
@@ -66,9 +65,6 @@ def setup(base):
             )
         else:
             return account
-        if not opened:
-            open_panel(base)
-            opened = True
         action = choose(
             ["Recheck account", "Open panel", "Sign out", "Offline demo", "Exit"]
         )
