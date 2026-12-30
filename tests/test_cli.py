@@ -30,7 +30,9 @@ def test_offline(monkeypatch):
 
 
 def test_interactive():
-    result = runner.invoke(app, [], input="/model\nhello\n/wallet\nhi\n/exit\n")
+    result = runner.invoke(
+        app, ["chat", "--demo"], input="/model\nhello\n/wallet\nhi\n/exit\n"
+    )
     assert result.exit_code == 0
     assert "demo-text" in result.output
     assert result.output.count("$0.9885") == 2
@@ -73,3 +75,26 @@ def test_doctor(monkeypatch):
     assert result.exit_code == 0
     assert "readable" in result.output
     assert "sensitive" not in result.output
+
+
+@pytest.mark.parametrize("width, large", [(36, False), (64, True), (100, True)])
+def test_responsive_logo(monkeypatch, width, large):
+    from io import StringIO
+
+    from karmesh_cli import ui
+    from rich.console import Console
+
+    screen = Console(file=StringIO(), width=width, color_system=None)
+    monkeypatch.setattr(ui, "console", screen)
+    screen.print(ui.logo())
+    lines = screen.file.getvalue().splitlines()
+    assert len(lines) == (5 if large else 1)
+    assert all(len(line) <= width for line in lines)
+
+
+def test_demo_shortcuts():
+    result = runner.invoke(app, ["chat", "--demo"], input="/help\n/exit\n")
+    assert result.exit_code == 0
+    assert "OFFLINE DEMO" in result.output
+    assert "Check balance" in result.output
+    assert "Simulated cost" not in result.output

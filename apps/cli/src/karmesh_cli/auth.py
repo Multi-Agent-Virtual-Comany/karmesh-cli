@@ -129,7 +129,7 @@ def authorization_code(client, base, verifier, timeout=180):
 def oauth():
     return OAuth2Client(
         CLIENT,
-        scope="account:read",
+        scope="account:read chat:write",
         token_endpoint_auth_method="none",
         code_challenge_method="S256",
         timeout=12,
@@ -213,13 +213,14 @@ def login():
         except Exception:
             revoke(base, fresh)
             raise
-        typer.echo("Connected. Run karmesh whoami to check your account.")
+        typer.echo("Connected.")
 
 
-<<<<<<< HEAD
-def refresh(client, base):
+def refresh(client, base, *, optional=False):
     with credentials(base) as (vault, old):
         if not old:
+            if optional:
+                return None
             typer.echo("Not connected. Run karmesh login.")
             raise typer.Exit(1)
         token = client.refresh_token(base + "/o/token/", refresh_token=old)
@@ -227,24 +228,37 @@ def refresh(client, base):
         return token
 
 
-=======
->>>>>>> 64388a8cb38cbfbc019dff79d8ccfe6fc205d18f
+def current_account():
+    """Only invalid credentials require a new browser grant. Preserve network failures."""
+    with errors(), oauth() as client:
+        base = origin()
+        try:
+            token = refresh(client, base, optional=True)
+        except AuthlibBaseError as error:
+            if getattr(error, "error", None) in (
+                "invalid_grant",
+                "invalid_scope",
+                "invalid_token",
+            ):
+                return None
+            raise
+        if not token or (
+            "scope" in token and "chat:write" not in token["scope"].split()
+        ):
+            return None
+        response = client.get(base + "/v1/me")
+        if response.status_code in (401, 403):
+            return None
+        response.raise_for_status()
+        return response.json()
+
+
 def whoami():
     """Read the selected model and wallet from the panel."""
     with errors(), oauth() as client:
         base = origin()
-<<<<<<< HEAD
         refresh(client, base)
         report(client, base)
-=======
-        with credentials(base) as (vault, old):
-            if not old:
-                typer.echo("Not connected. Run karmesh login.")
-                raise typer.Exit(1)
-            token = client.refresh_token(base + "/o/token/", refresh_token=old)
-            vault.set_password(CLIENT, base, token["refresh_token"])
-            report(client, base)
->>>>>>> 64388a8cb38cbfbc019dff79d8ccfe6fc205d18f
 
 
 def logout():
@@ -256,7 +270,3 @@ def logout():
                 revoke(base, old)
                 vault.delete_password(CLIENT, base)
         typer.echo("Disconnected.")
-<<<<<<< HEAD
-=======
-
->>>>>>> 64388a8cb38cbfbc019dff79d8ccfe6fc205d18f

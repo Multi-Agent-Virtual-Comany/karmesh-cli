@@ -1,5 +1,6 @@
 """End-to-end OAuth over loopback, with a disposable DB and an in-memory keyring."""
 
+import json
 import os
 import re
 import secrets
@@ -8,10 +9,14 @@ import sqlite3
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from html.parser import HTMLParser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Event, Thread
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 import httpx2 as httpx
 import pytest
@@ -135,6 +140,8 @@ def test_flow(browser, monkeypatch, tmp_path):
     with ThreadPoolExecutor(1) as pool:
 
         def open_browser(url):
+            if urlsplit(url).path == "/":
+                return True
             pending.append(pool.submit(approve, url))
             return True
 
@@ -145,12 +152,18 @@ def test_flow(browser, monkeypatch, tmp_path):
             auth, "authorization_code", lambda *args: original(*args, timeout=10)
         )
         for index in range(2):
-            result = runner.invoke(app, ["login"], catch_exceptions=False)
+            result = runner.invoke(
+                app,
+                [],
+                input="5\n" if index == 0 else "/exit\n",
+                catch_exceptions=False,
+            )
+            assert len(pending) == index + 1, result.output
             pending[-1].result()
             assert result.exit_code == 0, result.output
             assert email in result.output
             if index == 0:
-                assert first["id"] in result.output
+                assert "Select a configured model" in result.output
                 select(second)
                 old = vault.get_password.return_value
                 info = runner.invoke(app, ["whoami"], catch_exceptions=False)
@@ -261,6 +274,34 @@ def exercise_chat(b, runner, tmp_path, email, model):
                 self.wfile.write(("data: " + json.dumps(chunk) + "\n\n").encode())
                 self.wfile.flush()
 
+            if "tools" in data:
+                if prompt in ("inspect", "partial"):
+                    for i, piece in enumerate(['{"path":"sample', '.txt"}']):
+                        delta = {"index": 0, "function": {"arguments": piece}}
+                        if i == 0:
+                            delta["id"] = "call_1"
+                            delta["type"] = "function"
+                            delta["function"]["name"] = "read_file"
+                        event(
+                            {
+                                "choices": [
+                                    {"index": 0, "delta": {"tool_calls": [delta]}}
+                                ]
+                            }
+                        )
+                    finish = "length" if prompt == "partial" else "tool_calls"
+                else:
+                    event({"choices": [{"delta": {"content": "Agent answer"}}]})
+                    finish = "stop"
+                event({"choices": [{"delta": {}, "finish_reason": finish}]})
+                event(
+                    {
+                        "choices": [],
+                        "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+                    }
+                )
+                self.wfile.write(b"data: [DONE]\n\n")
+                return
             event({"choices": [{"delta": {"content": "Hello "}}]})
             if prompt == "disconnect":
                 assert pending.wait(6)
@@ -377,6 +418,53 @@ save(m,options(m,dict(provider='stub',remote='remote/model',base_url='http://127
             )
             assert result.exit_code == 0, result.output
             assert [len(call[2]["messages"]) for call in calls[-3:]] == [1, 3, 1]
+            from karmesh_cli import notes
+
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(
+                    notes, "user_data_path", lambda *a, **kw: tmp_path / "local"
+                )
+                project = tmp_path / "project"
+                project.mkdir()
+                patch.chdir(project)
+                (project / "sample.txt").write_text("private-sample")
+
+                def invoke(*args, answers=""):
+                    return runner.invoke(
+                        app, ["agent", *args], input=answers, catch_exceptions=False
+                    )
+
+                ready = runner.invoke(app, [], input="/exit\n", catch_exceptions=False)
+                assert "Agent ready" in ready.output, ready.output
+                before = len(calls)
+                assert invoke("--budget", "0.000001", "inspect").exit_code != 0
+                assert len(calls) == before
+                result = invoke("--save", "inspect", answers="y\ny\n")
+                assert result.exit_code == 0, result.output
+                assert "Task total USD 0.0009" in result.output
+                assert calls[-2][2]["tools"][0]["function"]["name"] == "read_file"
+                last = calls[-1][2]["messages"]
+                assert (
+                    last[-2]["tool_calls"][0]["id"]
+                    == last[-1]["tool_call_id"]
+                    == "call_1"
+                )
+                assert "private-sample" in last[-1]["content"]
+                sid = re.search("Plaintext session ([0-9a-f]+)", result.output)[1]
+                result = invoke("--resume", sid, "continue")
+                assert result.exit_code == 0, result.output
+                assert [m["content"] for m in calls[-1][2]["messages"]] == [
+                    "inspect",
+                    "Agent answer",
+                    "continue",
+                ]
+                result = invoke("inspect", answers="y\nn\n")
+                assert result.exit_code == 0, result.output
+                assert "private-sample" not in json.dumps(calls[-1][2])
+                assert "declined" in calls[-1][2]["messages"][-1]["content"]
+                for args in [("partial",), ("--steps", "1", "inspect")]:
+                    result = invoke(*args)
+                    assert result.exit_code != 0 and "Read locally" not in result.output
         finally:
             pending.set()
             server.shutdown()

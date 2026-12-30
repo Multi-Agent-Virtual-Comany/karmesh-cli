@@ -5,22 +5,24 @@ from uuid import uuid4
 
 import typer
 from platformdirs import user_config_dir, user_data_dir
-from rich.console import Console
-from rich.panel import Panel
 
-from karmesh_cli import auth
+from karmesh_cli import auth, ui
+from karmesh_cli.agent import agent
 from karmesh_cli.demo import DemoGateway
 from karmesh_cli.notes import record
+from karmesh_cli.sessions import sessions
 from karmesh_cli.tools import tools
+from karmesh_cli.ui import console
 
 app = typer.Typer(add_completion=False, invoke_without_command=True)
 
 
 app.add_typer(tools, name="tools")
+app.command()(agent)
+app.command()(sessions)
 app.command()(auth.login)
 app.command()(auth.whoami)
 app.command()(auth.logout)
-console = Console()
 
 
 def account_summary(gateway: DemoGateway) -> str:
@@ -37,30 +39,23 @@ def run_demo(message: str | None = None, save: bool = False) -> None:
     if save:
         console.print("Saving demo history locally as plaintext.")
     gateway = DemoGateway()
-    console.print(
-        Panel(
-            "Offline demo  |  No network or real charges\n"
-            "Each message simulates two fixed model calls. Balance resets on exit.\n"
-            + account_summary(gateway),
-            title="Karmesh",
-            border_style="cyan",
-            expand=False,
-        )
-    )
+    a = gateway.account
     if message is None:
-        console.print("/wallet   /model   /help   /exit", style="cyan")
+        ui.welcome(
+            model=a.model,
+            wallet=f"${a.available_usd:.4f} simulated",
+            rates=f"${a.input_per_million:.2f} in   /   ${a.output_per_million:.2f} out",
+        )
+    else:
+        console.print("Offline demo  |  No network or real charges", style="cyan")
     while True:
-        try:
-            prompt = (input("you > ") if message is None else message).strip()
-        except (KeyboardInterrupt, EOFError):
-            console.print()
-            return
+        prompt = ui.read_prompt() if message is None else message.strip()
         if prompt == "/exit":
             return
         if prompt in ("/wallet", "/model"):
             console.print(account_summary(gateway))
         elif prompt == "/help":
-            console.print("/wallet   /model   /help   /exit")
+            ui.help_menu(False)
         elif prompt.startswith("/"):
             console.print("Unknown command. Try /help.")
         elif prompt:
@@ -71,10 +66,13 @@ def run_demo(message: str | None = None, save: bool = False) -> None:
                 raise typer.Exit(1) from exc
             if save:
                 record("chat", prompt + "\n" + reply, session)
-            console.print(reply, style="green")
+            if message is None:
+                ui.assistant()
+            console.print(reply, markup=False)
             console.print(
                 f"Simulated cost: ${cost:.4f}  |  "
-                f"Remaining: ${gateway.account.available_usd:.4f}"
+                f"Remaining: ${gateway.account.available_usd:.4f}",
+                style="dim cyan",
             )
         if message is not None:
             return
@@ -90,7 +88,9 @@ def main(
         console.print(f"Karmesh {version('karmesh-cli')}")
         raise typer.Exit()
     if ctx.invoked_subcommand is None:
-        run_demo()
+        from karmesh_cli.startup import start
+
+        start(run_demo)
 
 
 @app.command()

@@ -6,7 +6,7 @@ from uuid import uuid4
 import httpx2 as httpx
 import typer
 
-from karmesh_cli import auth
+from karmesh_cli import auth, ui
 from karmesh_cli.notes import record
 
 
@@ -51,10 +51,8 @@ def send(base, token, payload):
                 if "error" in item:
                     fail(item["error"])
                 if "receipt" in item:
-                    typer.echo(
-                        f"\n{item['input']} in / {item['output']} out | USD {item['usd']} | Available USD {item['available']} | {item['receipt']}"
-                    )
-                    return "".join(chunks)
+                    ui.receipt(item)
+                    return "".join(chunks), item
                 text = item["text"]
                 chunks.append(text)
                 typer.echo(
@@ -69,19 +67,29 @@ def send(base, token, payload):
 def run(message, save, max_output):
     base, token, account = connect()
     model = account["model"]
-    typer.echo(
-        f"{account['email']} | {model['id']} v{model['price_version']} | USD per million: {model['input_usd_per_million']} in / {model['output_usd_per_million']} out | Available USD {account['available_usd']}"
-    )
+    interactive = message is None
+    if interactive:
+        ui.welcome(
+            email=account["email"],
+            model=f"{model['id']}  v{model['price_version']}",
+            wallet=f"USD {account['available_usd']}",
+            rates=f"USD {model['input_usd_per_million']} in   /   {model['output_usd_per_million']} out",
+        )
+    else:
+        typer.echo(
+            f"{account['email']} | {model['id']} v{model['price_version']} | USD per million: {model['input_usd_per_million']} in / {model['output_usd_per_million']} out | Available USD {account['available_usd']}"
+        )
     session = uuid4().hex[:12]
     history = []
     if save:
         typer.echo("Saving chat locally as plaintext.")
-    if message is None:
-        typer.echo("Paid chat. Previous turns are sent and billed again. /clear  /exit")
     while True:
-        prompt = (
-            message if message is not None else typer.prompt("You", prompt_suffix="> ")
-        )
+        prompt = ui.read_prompt() if interactive else message
+        if interactive and not prompt:
+            continue
+        if interactive and prompt == "/help":
+            ui.help_menu(True)
+            continue
         if prompt == "/exit":
             return
         if prompt == "/clear":
@@ -89,6 +97,7 @@ def run(message, save, max_output):
             session = uuid4().hex[:12]
             if message is not None:
                 return
+            ui.console.print("Conversation cleared.", style="dim")
             continue
         if message is None:
             current, token, latest = connect()
@@ -98,6 +107,15 @@ def run(message, save, max_output):
                 or latest["model"] != model
             ):
                 fail("Account or model changed. Restart chat.")
+            if prompt == "/wallet":
+                typer.echo(f"Available USD {latest['available_usd']}")
+                continue
+            if prompt == "/model":
+                typer.echo(
+                    f"{model['id']} v{model['price_version']} | USD per million: {model['input_usd_per_million']} in / {model['output_usd_per_million']} out"
+                )
+                continue
+            ui.assistant()
         history.append({"role": "user", "content": prompt})
         payload = {
             "messages": history,
@@ -106,7 +124,7 @@ def run(message, save, max_output):
             "version": model["price_version"],
             "max_output": max_output,
         }
-        reply = send(base, token, payload)
+        reply, _ = send(base, token, payload)
         history.append({"role": "assistant", "content": reply})
         if save:
             record("chat", prompt + "\n" + reply, session)

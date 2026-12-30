@@ -1,6 +1,5 @@
 from contextlib import nullcontext
 from unittest.mock import Mock
-
 import pytest
 import typer
 from karmesh_cli import auth
